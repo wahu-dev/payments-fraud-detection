@@ -59,3 +59,51 @@ model has to solve: not finding fraud at all costs, but finding it within the te
 **A rules baseline first.** Three readable rules (large amount, account drained, large transfer to
 a new recipient) set the bar. Any model in stage 2 must beat them on the same test days and the same
 budget, or it has not earned its complexity.
+
+## Stage 2: models
+
+**Four approaches on the same footing.** Rules, Isolation Forest (no labels), LightGBM, and a hybrid
+(LightGBM with the anomaly score as an extra feature) are scored on the same days, at the same daily
+alert budgets, with the same metrics. The champion is chosen by PR-AUC on the validation days (14-15)
+only; the test days (16-17) are used once, at the end.
+
+**Why an unsupervised model at all.** Fraud labels arrive late and only describe fraud already seen.
+An anomaly score can flag new patterns. It is fitted on the training days without labels, as it would
+be in production, and kept even if it loses, because the comparison itself is the finding.
+
+**PR-AUC for early stopping and selection.** At 0.16% fraud, ROC-AUC barely separates models.
+Average precision does.
+
+**No class re-weighting.** Stage 3 multiplies the fraud probability by the amount at risk to rank
+alerts by expected loss, so probabilities must stay honest. Imbalance is handled by the metrics and
+the alert budget instead.
+
+**Random search, not Optuna.** Eight seeded configurations over conservative ranges, each with early
+stopping on the validation days. It is reproducible, needs no extra dependency, and the credit
+project already demonstrates Optuna.
+
+**A deliberate leakage demonstration.** The same LightGBM settings are trained once more WITH the
+post-transaction columns. It can never be chosen as champion (a test enforces this). Its score shows
+how much of the "0.99" reported in public notebooks comes from information a real system would not
+have at decision time.
+
+**Statistical check.** The champion's PR-AUC gain over the rules on the test days comes with a paired
+bootstrap 95% confidence interval.
+
+## Stage 3: alert policy in money
+
+**Rank by expected loss, not only by probability.** A 30% chance of losing 10,000 matters more than
+a 90% chance of losing 100. Ranking alerts by probability x amount protects more money within the
+same review budget; ranking by probability catches more individual frauds. Both are reported, because
+which one a business wants is a policy choice, not a modelling one.
+
+**Calibrate on the validation days.** Expected loss needs honest probabilities. An isotonic
+calibrator is fitted on days 14-15 and checked on days 16-17; the test days never tune anything.
+
+**Marginal value of a review.** The most robust number for sizing a fraud team is how much extra fraud
+value one more daily review stops. It depends on the model and the data, not on the cost assumptions,
+so it can be compared directly with what an analyst costs.
+
+**Assumptions are explicit and editable.** Review cost, the goodwill cost of holding a genuine
+payment, and the share of caught fraud actually stopped are set in `config/config.yaml`. PaySim does
+not name its currency, so money is reported in its own units.

@@ -49,8 +49,8 @@ See the [decision log](docs/decision_log.md) for every choice and what was rejec
 ## Roadmap
 
 1. ✅ Data load, leakage audit, SQL behaviour features, time-based split, rules baseline
-2. Isolation Forest (unsupervised) vs LightGBM (supervised) vs hybrid, tuned on the validation days
-3. Cost-based thresholds: fraud losses vs review costs under a daily alert budget
+2. Isolation Forest (unsupervised) vs LightGBM (supervised) vs hybrid, plus a leakage demonstration
+3. Alert policy in money: rank by expected loss, calibration, value of one more daily review
 4. Reason codes for every alert and an error analysis of the fraud that gets through
 5. Real-time scoring API, drift monitoring, Docker
 
@@ -63,7 +63,11 @@ pip install -r requirements.txt
 pytest                           # unit tests
 
 python -m src.pipeline --sample  # synthetic sample, a few seconds
-python -m src.pipeline           # real data (downloads PaySim with your Kaggle key)
+python -m src.train_models --sample
+python -m src.alert_policy --sample
+python -m src.pipeline           # stage 1 on the real data (downloads PaySim with your Kaggle key)
+python -m src.train_models       # stage 2: models (about 20-40 min; --quick for a few minutes)
+python -m src.alert_policy       # stage 3: alert policy in money
 ```
 
 ## Project structure

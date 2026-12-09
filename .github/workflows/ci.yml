@@ -1,6 +1,6 @@
 # Runs on every push and pull request:
 #   1. unit tests (SQL features, leakage guards, validation, metrics, rules)
-#   2. the stage 1 pipeline end to end on synthetic sample data
+#   2. stages 1-3 end to end on synthetic sample data
 # The real Kaggle data is never needed here.
 
 name: CI
@@ -29,3 +29,9 @@ jobs:
 
       - name: Stage 1 smoke test (load, SQL features, validation, leakage audit, rules)
         run: python -m src.pipeline --sample
+
+      - name: Stage 2 smoke test (Isolation Forest, LightGBM, hybrid, leakage demo)
+        run: python -m src.train_models --sample
+
+      - name: Stage 3 smoke test (calibration and alert policy in money)
+        run: python -m src.alert_policy --sample

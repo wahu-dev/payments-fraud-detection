@@ -12,6 +12,9 @@ data/
 reports/*.json
 reports/*.csv
 reports/sample/
+reports/*_sample/
+reports/*/*.csv
+reports/*/*.json
 !reports/.gitkeep
 
 # API score log never goes to Git
