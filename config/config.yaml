@@ -100,3 +100,31 @@ policy:
   stop_rate: 0.9         # share of a caught fraud's value actually saved
   budgets: [25, 50, 100, 200, 400, 800, 1600]
   calibration_bins: 10
+
+# Stage 4: reason codes and error analysis
+explain:
+  top_reasons: 3
+  examples_per_day: 10      # top alerts per test day written with their reasons
+  # Plain-language names for reason codes. "typical" = median of genuine training transactions.
+  labels:
+    amount: Amount
+    hour_of_day: Hour of day
+    orig_balance_before: Sender's balance
+    dest_balance_before: Recipient's balance
+    amount_to_orig_balance: Share of the sender's balance sent
+    dest_prior_txns: Payments the recipient received before
+    dest_txns_prev_24h: Payments the recipient received in the last 24 hours
+    dest_amount_prev_24h: Money the recipient received in the last 24 hours
+    dest_hours_since_first_seen: Hours since the recipient was first seen
+    orig_prior_txns: Earlier transactions by the sender
+    anomaly_score: Unusualness score (Isolation Forest)
+  # Yes/no features: [text when 1, text when 0]
+  binary:
+    is_transfer: [It is a transfer, It is a cash-out]
+    drains_account: [Empties the sender's account, Leaves money in the sender's account]
+    orig_zero_balance: [Sender's balance is zero, Sender has money in the account]
+    dest_zero_balance: [Recipient's balance is zero, Recipient's balance is not zero]
+    dest_is_new: [Recipient never seen before, Recipient seen before]
+    dest_is_merchant: [Recipient is a merchant, Recipient is not a merchant]
+  # Merged into another feature's reason (the same information said another way)
+  merge: {log_amount: amount, drains_account: amount_to_orig_balance, orig_zero_balance: orig_balance_before}

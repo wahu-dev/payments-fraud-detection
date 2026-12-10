@@ -108,12 +108,24 @@ stopped per extra review on the test days, far above any plausible review cost. 
 own currency units, and the review cost, customer friction and share of fraud stopped are assumptions
 in `config/config.yaml`.
 
+## Stage 4: reason codes and the fraud that gets through
+
+Every alert carries its top three reasons, computed from LightGBM's own TreeSHAP contributions and
+written in plain language beside the typical value for genuine transactions, for example:
+
+> Share of the sender's balance sent: 100% (typical 159%) · Sender's balance: 1,260,596 (typical 13,067)
+
+The analysis then asks which frauds the realistic model (no sender-balance features) misses at 200
+reviews a day, and what the model relies on instead of the sender's balance.
+
+![What the realistic model looks at, and frauds caught vs missed](reports/explain/missed_fraud.png)
+
 ## Roadmap
 
 1. ✅ Data load, leakage audit, SQL behaviour features, time-based split, rules baseline
 2. ✅ Isolation Forest vs LightGBM vs hybrid, leakage demonstration, robustness check
 3. ✅ Alert policy in money: calibration, expected-loss ranking, value of one more daily review
-4. Reason codes for every alert and an error analysis of the fraud that gets through
+4. ✅ Reason codes for every alert and an analysis of the fraud that gets through
 5. Real-time scoring API, drift monitoring, Docker
 
 ## How to run
@@ -127,10 +139,12 @@ pytest                           # unit tests
 python -m src.pipeline --sample  # synthetic sample, a few seconds
 python -m src.train_models --sample
 python -m src.alert_policy --sample
+python -m src.explain_alerts --sample
 python -m src.pipeline           # stage 1 on the real data (downloads PaySim with your Kaggle key)
 python -m src.train_models       # stage 2: models (about 20-40 min; --quick for a few minutes)
 python -m src.train_models --replot  # redraw the stage 2 chart without retraining
 python -m src.alert_policy       # stage 3: alert policy in money
+python -m src.explain_alerts     # stage 4: reason codes and missed-fraud analysis
 ```
 
 ## Project structure

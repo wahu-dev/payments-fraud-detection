@@ -128,7 +128,8 @@ def run(sample: bool = False, quick: bool = False) -> dict:
     bundle = {"features": features, "champion": champion, "anomaly": iso,
               "lightgbm": lgbm["model"], "hybrid": hybrid["model"],
               "params": {"lightgbm": lgbm["params"], "hybrid": hybrid["params"]},
-              "n_trees": {"lightgbm": lgbm["n_trees"], "hybrid": hybrid["n_trees"]}}
+              "n_trees": {"lightgbm": lgbm["n_trees"], "hybrid": hybrid["n_trees"]},
+              "no_sender_balance": ablation, "no_sender_balance_features": ablation_cols}
     joblib.dump(bundle, models_dir / f"stage2_models{suffix}.joblib")
 
     summary = {

@@ -136,3 +136,20 @@ better, and the figure to expect on real payments. The leakage model scores no b
 champion. Calibration is close to exact (predicted 0.163% fraud, actual 0.163%), so the expected-loss
 ranking can be trusted: it stops 98% of fraud value at 200 reviews a day, against 74% when alerts are
 ranked by probability.
+
+## Stage 4: reason codes and missed fraud
+
+**Reasons from TreeSHAP, not from a separate explainer.** LightGBM computes exact SHAP contributions
+for its own trees (`pred_contrib=True`), so the reasons describe the model that made the decision.
+Only features that pushed the score up become reasons, and each shows the transaction's value beside
+the median of genuine training transactions, so an investigator can judge it at a glance.
+
+**One reason per idea.** "Share of the balance sent: 100%" and "Empties the account" are the same
+fact, as are the amount and its log. Their contributions are added together and shown once.
+
+**Error analysis on the realistic model.** The champion misses fraud only for lack of review capacity,
+so its misses teach little. The model without sender-balance features is the one whose blind spots
+matter: the analysis compares the frauds it caught with those it missed at 200 reviews a day.
+
+**The robustness model is now saved with the stage 2 models.** For older bundles, stage 4 refits it
+from the saved settings, which reproduces it exactly (fixed seed, same early stopping).
