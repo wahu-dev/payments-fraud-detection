@@ -150,10 +150,15 @@ def _plot(influence: pd.DataFrame, profile: pd.DataFrame, labels: dict, binary: 
     left.set_xlabel("Share of the model's attention (%)")
     left.set_title("What the realistic model looks at", loc="left")
 
-    metrics = [("share_transfer", "Transfers"), ("share_drains_account", "Empties the account"),
-               ("share_new_recipient", "New recipient"), ("share_recipient_zero_balance", "Recipient balance zero")]
+    names = {"share_night_0_to_6h": "At night (0-6h)", "share_amount_over_1m": "Amount over 1 million",
+             "share_transfer": "Transfers", "share_drains_account": "Empties the account",
+             "share_new_recipient": "New recipient", "share_recipient_zero_balance": "Recipient balance zero"}
     caught = profile.set_index("group").loc["caught"]
     missed = profile.set_index("group").loc["missed"]
+    # Show the four comparisons where caught and missed frauds differ most
+    gaps = sorted(names, key=lambda m: -abs((caught[m] if pd.notna(caught[m]) else 0)
+                                            - (missed[m] if pd.notna(missed[m]) else 0)))
+    metrics = [(m, names[m]) for m in gaps[:4]]
     y = np.arange(len(metrics))
     right.barh(y - 0.2, [100 * caught[m] for m, _ in metrics], height=0.4, color="#1a7f5a",
                label=f"Caught ({int(caught['frauds'])})")

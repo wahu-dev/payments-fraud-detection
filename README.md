@@ -115,8 +115,23 @@ written in plain language beside the typical value for genuine transactions, for
 
 > Share of the sender's balance sent: 100% (typical 159%) · Sender's balance: 1,260,596 (typical 13,067)
 
-The analysis then asks which frauds the realistic model (no sender-balance features) misses at 200
-reviews a day, and what the model relies on instead of the sender's balance.
+**What still gets through.** At 200 reviews a day, the realistic model (no sender-balance features)
+catches 273 frauds and misses 299. The two groups differ in two ways:
+
+| | Caught | Missed |
+| --- | --- | --- |
+| Happens between midnight and 6am | 66% | 5% |
+| Median amount | 1.7 million | 0.2 million |
+
+So the model catches large and night-time fraud, and misses **smaller daytime fraud that blends into
+heavy daytime traffic**. Every missed fraud also empties the sender's account: in production, where
+the balance is known, that signal would recover many of them, provided genuine customers who move
+their whole balance are handled with care. Without the sender's balance, the model relies most on the
+recipient's balance, the transaction type, the amount and how new the recipient is.
+
+**The champion misses fraud only for lack of capacity.** Of the 173 frauds it leaves out at 200 reviews
+a day, 172 have a fraud probability of at least 50%: they are confident alerts the team had no time to
+review. That is the case for a larger team, quantified in stage 3.
 
 ![What the realistic model looks at, and frauds caught vs missed](reports/explain/missed_fraud.png)
 

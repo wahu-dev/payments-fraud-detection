@@ -93,5 +93,6 @@ def missed_fraud_profile(df: pd.DataFrame, caught: np.ndarray) -> pd.DataFrame:
             "share_recipient_zero_balance": float(part["dest_zero_balance"].mean()) if len(part) else float("nan"),
             "median_recipient_prior_payments": float(part["dest_prior_txns"].median()) if len(part) else float("nan"),
             "share_night_0_to_6h": float(part["hour_of_day"].between(0, 6).mean()) if len(part) else float("nan"),
+            "share_amount_over_1m": float((part["amount"] > 1_000_000).mean()) if len(part) else float("nan"),
         })
     return pd.DataFrame(rows)

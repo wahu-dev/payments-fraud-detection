@@ -62,3 +62,4 @@ def test_missed_fraud_profile():
     assert profile.loc["caught", "median_amount"] == 200.0
     assert profile.loc["caught", "share_transfer"] == 0.5
     assert profile.loc["missed", "share_night_0_to_6h"] == 1.0
+    assert profile.loc["caught", "share_amount_over_1m"] == 0.0
