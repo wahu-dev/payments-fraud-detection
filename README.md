@@ -170,7 +170,18 @@ of scope. Bad input gets a clear 422 error, and every decision is logged without
 **Drift monitoring.** `python -m src.monitor` compares the Population Stability Index (PSI) of the
 watched features and the score against the validation days, for the normal test days and for the
 shifted days 18-31, where PaySim's normal traffic collapses. A useful monitor stays quiet on the
-first and raises the alarm on the second. `--from-log` runs the same check on what the API has scored.
+first and raises the alarm on the second, and this one does:
+
+| | Validation days (reference) | Test days 16-17 | Shifted days 18-31 |
+| --- | --- | --- | --- |
+| Features flagged (PSI above 0.25) | | none | recipient's payments and money received in the last 24 hours (PSI 1.30 and 1.04) |
+| Review alerts a day | 199 | 236 | 211 |
+| **Share of transactions sent to review** | 0.11% | 0.13% | **1.91%** |
+
+The alert count barely moves on the shifted days, because traffic has fallen about tenfold, but the
+share sent to review jumps 17 times. The model score's own PSI stays low (0.03): PSI weighs the bulk
+of transactions, and the change is in the risky tail, which is why the review share is watched too.
+`--from-log` runs the same check on what the API has scored.
 
 ![Drift monitor](reports/monitoring/psi_by_period.png)
 
