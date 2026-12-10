@@ -21,7 +21,7 @@ reports/*/*.json
 logs/
 
 # Fitted models and experiment-tracking store (re-created by training)
-models/
+/models/
 mlflow.db
 mlruns/
 mlartifacts/
