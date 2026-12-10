@@ -153,3 +153,28 @@ matter: the analysis compares the frauds it caught with those it missed at 200 r
 
 **The robustness model is now saved with the stage 2 models.** For older bundles, stage 4 refits it
 from the saved settings, which reproduces it exactly (fixed seed, same early stopping).
+
+## Stage 5: serving and monitoring
+
+**The API takes raw transactions, not features.** A payments system knows the transaction and can
+look up the recipient's recent history; it should not have to reproduce the model's feature
+engineering. The API derives every feature itself, and a test checks it against the SQL for every
+row of the test warehouse, so a change on one side without the other fails CI.
+
+**A per-transaction threshold from a daily budget.** The team reviews about 200 alerts a day, but a
+real-time API decides one payment at a time. The threshold is the expected loss of the 200th alert
+on each validation day (median over days). In production the case queue would still rank alerts by
+expected loss, so a busy day does not overflow the team.
+
+**Reasons only for reviews.** Allowed payments need no explanation, and computing reasons for every
+payment would slow the hot path.
+
+**Which features to watch for drift.** The recipient's age and all-time payment count grow by
+construction, because PaySim's history starts on day 1: PSI flagged them even on the normal test
+days. The monitor watches the rolling 24-hour versions instead, which do not trend. The model still
+uses the cumulative features, which is a limitation: in production they would be computed over a
+fixed look-back window (say 90 days), so their distribution stays stable.
+
+**A real shift to test the monitor.** Instead of simulating a downturn, the monitor is checked on
+PaySim's own shifted days (18-31), where normal traffic collapses. A useful monitor must stay quiet
+on the test days and flag this period.

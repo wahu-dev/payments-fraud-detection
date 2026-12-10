@@ -128,3 +128,13 @@ explain:
     dest_is_merchant: [Recipient is a merchant, Recipient is not a merchant]
   # Merged into another feature's reason (the same information said another way)
   merge: {log_amount: amount, drains_account: amount_to_orig_balance, orig_zero_balance: orig_balance_before}
+
+# Stage 5: real-time scoring API and drift monitoring
+serving:
+  bundle: models/serving_bundle.joblib
+  # Features watched for drift (PSI), plus the model's score. Cumulative history
+  # (recipient age, all-time payment count) grows by construction because PaySim's
+  # history starts on day 1, so PSI would alarm every day: the rolling 24-hour
+  # versions are watched instead (see the decision log).
+  monitored_features: [amount, orig_balance_before, dest_balance_before, amount_to_orig_balance,
+                       dest_txns_prev_24h, dest_amount_prev_24h, hour_of_day]

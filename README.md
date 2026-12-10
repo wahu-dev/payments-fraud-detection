@@ -5,8 +5,8 @@ and deciding which alerts a fraud team should review when it can only check a li
 
 ![CI](https://github.com/wahu-dev/payments-fraud-detection/actions/workflows/ci.yml/badge.svg)
 
-> **Status: stages 1-3 of 5 complete.** Leakage audit, SQL behaviour features, rules baseline,
-> four models compared, and an alert policy in money. Next: reason codes, then a scoring API.
+> **Status: all 5 stages complete.** Leakage audit, SQL behaviour features, four models compared,
+> an alert policy in money, reason codes, and a real-time scoring API with drift monitoring and Docker.
 
 ## Headline results (test days 16-17, a fraud team that reviews 200 alerts a day)
 
@@ -135,13 +135,56 @@ review. That is the case for a larger team, quantified in stage 3.
 
 ![What the realistic model looks at, and frauds caught vs missed](reports/explain/missed_fraud.png)
 
+## Stage 5: real-time scoring API and drift monitoring
+
+A FastAPI service decides **review or allow** for each payment before the money moves. A payments
+system sends the raw transaction (type, amount, balances) and the recipient's recent history from its
+feature store; the API derives every model feature itself, exactly as the SQL did in training. A test
+rebuilds raw inputs from the model table and checks that the API's features match the SQL's for every
+transaction, so training and serving cannot drift apart.
+
+```bash
+python -m src.build_serving          # package model, calibrator, review threshold, reason codes
+uvicorn src.api:app --port 8000      # then open http://127.0.0.1:8000/docs
+```
+
+A payment that empties the sender's account at 3am, into a new recipient with a zero balance:
+
+```json
+{
+  "decision": "review",
+  "fraud_probability": 1.0,
+  "expected_loss": 1250000.0,
+  "reasons": [
+    "Share of the sender's balance sent: 100% (typical 159%)",
+    "Sender's balance: 1,250,000 (typical 13,067)",
+    "Recipient's balance: 0 (typical 26,412)"
+  ]
+}
+```
+
+The review threshold is set on the validation days so that a typical day sends about 200 alerts to
+the team. Payment types that never carry fraud (payments, cash-in, debit) are allowed and marked out
+of scope. Bad input gets a clear 422 error, and every decision is logged without account numbers.
+
+**Drift monitoring.** `python -m src.monitor` compares the Population Stability Index (PSI) of the
+watched features and the score against the validation days, for the normal test days and for the
+shifted days 18-31, where PaySim's normal traffic collapses. A useful monitor stays quiet on the
+first and raises the alarm on the second. `--from-log` runs the same check on what the API has scored.
+
+![Drift monitor](reports/monitoring/psi_by_period.png)
+
+**Docker.** `docker build -t fraud-api .` then `docker run -p 8000:8000 fraud-api`. The image pins
+the exact library versions that trained the model, runs as a non-root user and has a health check.
+CI builds it and calls the running container on every push.
+
 ## Roadmap
 
 1. ✅ Data load, leakage audit, SQL behaviour features, time-based split, rules baseline
 2. ✅ Isolation Forest vs LightGBM vs hybrid, leakage demonstration, robustness check
 3. ✅ Alert policy in money: calibration, expected-loss ranking, value of one more daily review
 4. ✅ Reason codes for every alert and an analysis of the fraud that gets through
-5. Real-time scoring API, drift monitoring, Docker
+5. ✅ Real-time scoring API, drift monitoring, Docker
 
 ## How to run
 
@@ -155,11 +198,15 @@ python -m src.pipeline --sample  # synthetic sample, a few seconds
 python -m src.train_models --sample
 python -m src.alert_policy --sample
 python -m src.explain_alerts --sample
+python -m src.build_serving --sample
 python -m src.pipeline           # stage 1 on the real data (downloads PaySim with your Kaggle key)
 python -m src.train_models       # stage 2: models (about 20-40 min; --quick for a few minutes)
 python -m src.train_models --replot  # redraw the stage 2 chart without retraining
 python -m src.alert_policy       # stage 3: alert policy in money
 python -m src.explain_alerts     # stage 4: reason codes and missed-fraud analysis
+python -m src.build_serving      # stage 5: package for the API
+python -m src.monitor            #          drift monitoring
+uvicorn src.api:app --port 8000  #          scoring API
 ```
 
 ## Project structure
@@ -167,9 +214,11 @@ python -m src.explain_alerts     # stage 4: reason codes and missed-fraud analys
 ```
 config/config.yaml        paths, feature list, forbidden columns, split, rules, alert budget
 sql/features/             feature logic, one SELECT per file, run in order
-src/                      pipeline code (download, load, validate, leakage audit, rules, metrics)
+src/                      pipeline code for all five stages, the API and drift monitoring
 tests/                    unit tests with hand-checked expected values
 docs/decision_log.md      decisions and the reasons behind them
+Dockerfile                serving image for the API
+.github/workflows/ci.yml  tests, every stage on synthetic data, and the Docker API
 ```
 
 ## Author
