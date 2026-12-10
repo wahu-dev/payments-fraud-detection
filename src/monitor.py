@@ -23,6 +23,7 @@ import pandas as pd
 from src.config import load_config, project_path
 from src.model_data import load_frame, split_frames
 from src.monitoring import ALERT, STABLE, psi_report
+from src.build_serving import log_odds
 from src.scoring import model_probability
 
 log = logging.getLogger("monitor")
@@ -30,10 +31,12 @@ log = logging.getLogger("monitor")
 
 def period_values(serving: dict, df: pd.DataFrame, monitored: list[str], bundle: dict) -> dict:
     values = {f: df[f].to_numpy(dtype=float) for f in monitored}
-    p = serving["calibrator"].predict(model_probability(bundle, df, serving["model_name"]))
-    values["score"] = p
-    el = p * df["amount"].to_numpy(float)
-    values["alerts_per_day"] = float((el >= serving["review_threshold"]).sum() / max(df["day"].nunique(), 1))
+    raw = model_probability(bundle, df, serving["model_name"])
+    values["score"] = log_odds(raw)
+    el = serving["calibrator"].predict(raw) * df["amount"].to_numpy(float)
+    review = el >= serving["review_threshold"]
+    values["alerts_per_day"] = float(review.sum() / max(df["day"].nunique(), 1))
+    values["alert_rate"] = float(review.mean())
     return values
 
 
@@ -43,7 +46,7 @@ def run(sample: bool = False, from_log: str | None = None) -> pd.DataFrame:
     models_dir = project_path(cfg["models"]["models_dir"])
     serving = joblib.load(models_dir / f"serving_bundle{suffix}.joblib")
     monitored = cfg["serving"]["monitored_features"]
-    reference = {k: v for k, v in serving["reference"].items() if k != "alerts_per_day"}
+    reference = {k: v for k, v in serving["reference"].items() if k not in ("alerts_per_day", "alert_rate")}
     reports = project_path(cfg["reports_dir"]) / f"monitoring{suffix}"
     reports.mkdir(parents=True, exist_ok=True)
 
@@ -67,26 +70,35 @@ def run(sample: bool = False, from_log: str | None = None) -> pd.DataFrame:
         tables.append(table)
     report = pd.concat(tables, ignore_index=True)
     report.to_csv(reports / "psi.csv", index=False)
-    alerts = {name: v.get("alerts_per_day") for name, v in periods.items()}
-    alerts["reference (validation days)"] = serving["reference"]["alerts_per_day"]
-    _plot(report, reports / "psi_by_period.png")
+    ref = serving["reference"]
+    alerts = {"reference (validation days)": ref["alerts_per_day"],
+              **{name: v.get("alerts_per_day") for name, v in periods.items()}}
+    rates = {"reference (validation days)": ref.get("alert_rate"),
+             **{name: v.get("alert_rate") for name, v in periods.items()}}
+    labels = {**cfg["explain"]["labels"], "score": "Model score (log-odds)"}
+    _plot(report, reports / "psi_by_period.png", labels)
     (reports / "monitoring_summary.json").write_text(json.dumps(
-        {"psi": report.to_dict("records"), "alerts_per_day": alerts}, indent=2, default=str), encoding="utf-8")
+        {"psi": report.to_dict("records"), "alerts_per_day": alerts, "share_sent_to_review": rates},
+        indent=2, default=str), encoding="utf-8")
 
     pd.set_option("display.width", 160)
     for name in periods:
         print(f"\n=== Drift vs the validation days: {name} ===")
         print(report[report["period"] == name][["variable", "psi", "status"]].to_string(index=False))
-    print("\nReview alerts per day:", {k: (round(v, 1) if v is not None else None) for k, v in alerts.items()})
+    print("\n=== Review alerts ===")
+    for name in alerts:
+        a, r = alerts[name], rates[name]
+        print(f"{name:30s} {a:8.1f} a day   " + (f"{100 * r:6.2f}% of transactions" if r is not None else ""))
     print(f"PSI below {STABLE} = stable, {STABLE}-{ALERT} = investigate, above {ALERT} = ALERT")
     log.info("Reports in %s", reports)
     return report
 
 
-def _plot(report: pd.DataFrame, path) -> None:
+def _plot(report: pd.DataFrame, path, labels: dict | None = None) -> None:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    import matplotlib.ticker
 
     periods = list(dict.fromkeys(report["period"]))
     variables = list(dict.fromkeys(report["variable"]))
@@ -100,18 +112,23 @@ def _plot(report: pd.DataFrame, path) -> None:
                 color=colors[k % len(colors)], label=period)
     ax.axvline(STABLE, color="#c9a93a", lw=1, ls="--")
     ax.axvline(ALERT, color="#b23a3a", lw=1, ls="--")
-    ax.text(STABLE, len(variables) - 0.4, " investigate", fontsize=8, color="#8a6d10")
-    ax.text(ALERT, len(variables) - 0.4, " alert", fontsize=8, color="#b23a3a")
+    ax.text(STABLE, -0.75, " investigate", fontsize=8, color="#8a6d10", va="bottom")
+    ax.text(ALERT, -0.75, " alert", fontsize=8, color="#b23a3a", va="bottom")
+    ax.set_ylim(len(variables) - 0.5, -0.9)
     ax.set_yticks(y)
-    ax.set_yticklabels(variables)
-    ax.invert_yaxis()
-    ax.set_xscale("symlog", linthresh=0.05)
+    ax.set_yticklabels([(labels or {}).get(v, v) for v in variables])
+    ax.set_xscale("symlog", linthresh=0.01)
+    ax.set_xlim(0, max(2.0, report["psi"].max() * 1.2))
+    ticks = [0, 0.01, 0.1, 0.25, 1, 2]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([f"{t:g}" for t in ticks])
+    ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
     ax.set_xlabel("Population Stability Index vs the validation days (symmetric log scale)")
     ax.set_title("Drift monitor: a normal period and a real shift", loc="left")
-    ax.legend(fontsize=8, loc="lower right", frameon=False)
+    fig.legend(*ax.get_legend_handles_labels(), loc="lower right", ncol=len(periods), fontsize=8, frameon=False)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
     fig.savefig(path, dpi=150)
     plt.close(fig)
 

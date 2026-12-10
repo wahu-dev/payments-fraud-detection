@@ -178,3 +178,12 @@ fixed look-back window (say 90 days), so their distribution stays stable.
 **A real shift to test the monitor.** Instead of simulating a downturn, the monitor is checked on
 PaySim's own shifted days (18-31), where normal traffic collapses. A useful monitor must stay quiet
 on the test days and flag this period.
+
+**Monitor the raw score, not the calibrated probability.** After calibration almost every
+transaction's probability is exactly 0, so PSI's ten bins collapsed into one and the score showed
+no drift at all, even on the shifted days. The monitor now uses the model's raw score as log-odds,
+which stays continuous.
+
+**Watch the share sent to review, not only the count.** On the shifted days the team still gets
+about 200 alerts a day, but out of about ten times fewer transactions. The share of transactions
+sent to review is the number an operations team would notice first, so the monitor reports both.

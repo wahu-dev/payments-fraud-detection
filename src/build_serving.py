@@ -41,6 +41,11 @@ def review_threshold(expected_loss: np.ndarray, days, budget: int) -> float:
     return float(kth.median())
 
 
+def log_odds(p) -> np.ndarray:
+    p = np.clip(np.asarray(p, dtype=float), 1e-12, 1 - 1e-12)
+    return np.log(p / (1 - p))
+
+
 def package_versions() -> dict:
     out = {}
     for pkg in SERVING_PACKAGES:
@@ -79,7 +84,8 @@ def build(sample: bool = False) -> dict:
     train, valid = frames["train"], frames["valid"]
 
     # Threshold from the validation days (the test days stay untouched)
-    p_valid = calibrator.predict(model_probability(bundle, valid, model_name))
+    raw_valid = model_probability(bundle, valid, model_name)
+    p_valid = calibrator.predict(raw_valid)
     el_valid = p_valid * valid["amount"].to_numpy(float)
     threshold = review_threshold(el_valid, valid["day"], budget)
     alerts_per_day = float((el_valid >= threshold).sum() / valid["day"].nunique())
@@ -104,8 +110,11 @@ def build(sample: bool = False) -> dict:
     ref_frame = valid.iloc[np.sort(idx)]
     monitored = cfg["serving"]["monitored_features"]
     reference = {f: ref_frame[f].to_numpy(dtype=float) for f in monitored}
-    reference["score"] = p_valid[np.sort(idx)]
+    # Monitor the raw model score as log-odds: calibrated probabilities are almost all
+    # exactly 0, which collapses PSI's bins and hides any shift
+    reference["score"] = log_odds(raw_valid[np.sort(idx)])
     reference["alerts_per_day"] = alerts_per_day
+    reference["alert_rate"] = float((el_valid >= threshold).mean())
 
     serving = assemble(model=bundle[model_name], model_name=model_name, features=bundle["features"],
                        calibrator=calibrator, threshold=threshold, typical=typical, explain_cfg=cfg["explain"],
