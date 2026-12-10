@@ -107,3 +107,32 @@ so it can be compared directly with what an analyst costs.
 **Assumptions are explicit and editable.** Review cost, the goodwill cost of holding a genuine
 payment, and the share of caught fraud actually stopped are set in `config/config.yaml`. PaySim does
 not name its currency, so money is reported in its own units.
+
+## Stage 2 revisited: a result that was too good
+
+**What the first run showed.** Without any post-transaction column, LightGBM reached a test PR-AUC
+of about 0.99 and caught 397 of 572 frauds at 200 reviews a day, against a ceiling of 400. The leaky
+model was no better. Almost 60% of the model's gain came from one feature, the amount as a share of
+the sender's balance.
+
+**Why.** PaySim's fraud generator almost always sends the sender's exact balance. Emptying an
+account is a real fraud signal, but real fraudsters are not this regular, and real customers do
+sometimes move their whole balance. So the near-perfect score is mostly a property of the simulator,
+not proof that the model would perform this well on real payments.
+
+**What was done about it.** A robustness model is trained with every feature that reveals the
+sender's balance removed (balance, zero-balance flag, amount-to-balance ratio, drain flag). It shows
+what the recipient behaviour and amount features catch on their own: a more realistic expectation
+for production. It is reported beside the champion and can never be chosen as champion.
+
+**Early stopping on log loss.** On data this separable, stopping on PR-AUC halted one model after a
+single tree, giving coarse probabilities with many ties, which hurt the expected-loss ranking. Trees
+now stop on log loss, which keeps refining the probabilities; trials are still chosen by PR-AUC.
+
+**Full-run results (test days 16-17, 200 reviews a day).** The champion (LightGBM, chosen on the
+validation days) catches 400 of 572 frauds, the ceiling. The robustness model without sender-balance
+features catches 273 (48%) and 87% of fraud value, against 46 (8%) for the rules: about six times
+better, and the figure to expect on real payments. The leakage model scores no better than the
+champion. Calibration is close to exact (predicted 0.163% fraud, actual 0.163%), so the expected-loss
+ranking can be trusted: it stops 98% of fraud value at 200 reviews a day, against 74% when alerts are
+ranked by probability.

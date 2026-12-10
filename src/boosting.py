@@ -1,8 +1,9 @@
 """LightGBM with a seeded random search, early stopping on the validation days.
 
 Choices worth defending:
-  * Early stopping and model selection use PR-AUC (average precision), the
-    metric that matters at 0.16% fraud. ROC-AUC barely moves between models.
+  * Early stopping uses log loss, so trees keep refining the probabilities;
+    model selection uses PR-AUC (average precision), the metric that matters
+    at 0.16% fraud. ROC-AUC barely moves between models.
   * No class re-weighting: stage 3 multiplies the fraud probability by the
     amount at risk, so the probabilities must stay honest. Imbalance is
     handled in the metrics and the alert budget instead.
@@ -47,7 +48,9 @@ def _eval_args(X_va, y_va) -> dict:
 
 def fit_early_stopping(params, X_tr, y_tr, X_va, y_va, seed, max_estimators, patience):
     model = make_model(params, max_estimators, seed)
-    model.fit(X_tr, y_tr, eval_metric="average_precision",
+    # Stop on log loss: it keeps improving while probabilities sharpen. Stopping on
+    # PR-AUC can halt after 1-6 trees on easy data, leaving coarse, tied scores.
+    model.fit(X_tr, y_tr,
               callbacks=[lgb.early_stopping(patience, verbose=False)], **_eval_args(X_va, y_va))
     return model, int(model.best_iteration_ or max_estimators)
 

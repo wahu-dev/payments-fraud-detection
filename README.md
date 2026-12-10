@@ -5,8 +5,27 @@ and deciding which alerts a fraud team should review when it can only check a li
 
 ![CI](https://github.com/wahu-dev/payments-fraud-detection/actions/workflows/ci.yml/badge.svg)
 
-> **Status: stage 1 of 5 complete.** Data load, leakage audit, time-aware behaviour features in SQL,
-> and a rules baseline. Model results will be added as later stages land.
+> **Status: stages 1-3 of 5 complete.** Leakage audit, SQL behaviour features, rules baseline,
+> four models compared, and an alert policy in money. Next: reason codes, then a scoring API.
+
+## Headline results (test days 16-17, a fraud team that reviews 200 alerts a day)
+
+| Approach | Frauds caught | Fraud value caught | PR-AUC |
+| --- | --- | --- | --- |
+| Existing flag in the data | 1 of 572 | 0.5% | |
+| Rules (R1-R3) | 46 (8%) | 27% | 0.035 |
+| Isolation Forest, no labels | 112 (20%) | 64% | 0.151 |
+| **LightGBM without sender balance** (realistic expectation) | **273 (48%)** | **87%** | **0.551** |
+| LightGBM, all features (champion) | 400 (70%, the ceiling) | 81% | 0.999 |
+
+- **Rank alerts by expected loss** (fraud probability x amount): with the same 200 reviews a day,
+  the team stops **98% of fraud value**, against 74% when alerts are ranked by probability alone.
+- **The full model hits the ceiling because of the simulator.** PaySim fraud almost always sends the
+  sender's exact balance, and the model leans on that (sender balance and the drain flag carry 68% of
+  its gain). A robustness model without any sender-balance feature still catches **6 times as many
+  frauds as the rules**. That is the number to expect on real payments.
+- **Leakage is real but not the whole story.** A model given the post-transaction balances scores no
+  better, because the drain pattern already gives the fraud away.
 
 ## Business problem
 
@@ -46,11 +65,54 @@ PaySim CSV ──► DuckDB ──► SQL features ──► validation ──�
 
 See the [decision log](docs/decision_log.md) for every choice and what was rejected.
 
+## Stage 2: models
+
+Four approaches, scored on the same days and the same daily review budget. The champion is picked on
+the validation days (14-15) only; the test days (16-17) are used once, at the end.
+
+- **Rules**: three readable rules, ranked by points then amount.
+- **Isolation Forest**: fitted on the training days **without labels**, so it can flag fraud
+  patterns nobody has labelled yet.
+- **LightGBM**: eight seeded random-search configurations, early stopping on log loss, selected by
+  PR-AUC (ROC-AUC barely separates models at 0.16% fraud).
+- **Hybrid**: LightGBM plus the anomaly score as a feature.
+
+Two extra models are reported but can never be champion (a test enforces it): a **leakage
+demonstration** trained with post-transaction balances, and a **robustness check** trained without
+any feature that reveals the sender's balance.
+
+![Fraud caught vs daily review capacity](reports/models/budget_curve.png)
+
+Champion vs rules, test PR-AUC: +0.965 (paired bootstrap 95% CI +0.951 to +0.973). On the shifted
+days (18-31, where normal traffic collapses), the robustness model still catches 45% of fraud at
+200 reviews a day, against 33% for the rules.
+
+## Stage 3: alert policy in money
+
+Probabilities are calibrated on the validation days and checked on the test days: the model predicts
+a 0.163% fraud rate and the actual rate is 0.163%. Each alert is then valued as probability x amount.
+
+| Reviews a day | Fraud value caught, ranked by probability | Ranked by expected loss |
+| --- | --- | --- |
+| 25 | 10% | 43% |
+| 50 | 33% | 67% |
+| 100 | 48% | 88% |
+| 200 | 74% | 98% |
+| 400 | 100% | 100% |
+
+![Fraud value caught and the value of one more review](reports/policy/value_vs_budget.png)
+
+**How big should the team be?** About 290 frauds arrive a day, so 400 reviews a day catch almost all
+of them. With expected-loss ranking, going from 200 to 400 reviews adds about 36,000 of fraud value
+stopped per extra review on the test days, far above any plausible review cost. Money is in PaySim's
+own currency units, and the review cost, customer friction and share of fraud stopped are assumptions
+in `config/config.yaml`.
+
 ## Roadmap
 
 1. ✅ Data load, leakage audit, SQL behaviour features, time-based split, rules baseline
-2. Isolation Forest (unsupervised) vs LightGBM (supervised) vs hybrid, plus a leakage demonstration
-3. Alert policy in money: rank by expected loss, calibration, value of one more daily review
+2. ✅ Isolation Forest vs LightGBM vs hybrid, leakage demonstration, robustness check
+3. ✅ Alert policy in money: calibration, expected-loss ranking, value of one more daily review
 4. Reason codes for every alert and an error analysis of the fraud that gets through
 5. Real-time scoring API, drift monitoring, Docker
 
@@ -67,6 +129,7 @@ python -m src.train_models --sample
 python -m src.alert_policy --sample
 python -m src.pipeline           # stage 1 on the real data (downloads PaySim with your Kaggle key)
 python -m src.train_models       # stage 2: models (about 20-40 min; --quick for a few minutes)
+python -m src.train_models --replot  # redraw the stage 2 chart without retraining
 python -m src.alert_policy       # stage 3: alert policy in money
 ```
 

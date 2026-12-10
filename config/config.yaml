@@ -87,6 +87,10 @@ models:
   bootstrap: 200            # resamples for the confidence interval on the test days
   # Post-transaction columns, used ONLY by the leakage demonstration model
   leaky_columns: [orig_balance_after, dest_balance_after, orig_balance_error, dest_balance_error]
+  # Robustness check: PaySim fraud almost always sends the EXACT sender balance. This
+  # model drops every feature that reveals the sender's balance, to show what the
+  # recipient behaviour and amount features catch on their own. Never the champion.
+  ablation_drop: [orig_balance_before, orig_zero_balance, amount_to_orig_balance, drains_account]
 
 # Stage 3: alert policy in money. PaySim amounts are in the simulator's own currency
 # units (it does not name one). These are ASSUMPTIONS, set here so they can be changed.

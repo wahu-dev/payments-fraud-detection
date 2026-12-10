@@ -65,5 +65,6 @@ def test_to_matrix_keeps_missing_values():
     assert m.dtypes.eq(float).all() and m["x"].isna().sum() == 1
 
 
-def test_leaky_model_can_never_be_champion():
+def test_leaky_and_ablation_models_can_never_be_champion():
     assert "leaky_lightgbm" not in CANDIDATES
+    assert "no_sender_balance" not in CANDIDATES

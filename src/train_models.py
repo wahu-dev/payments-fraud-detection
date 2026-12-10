@@ -33,6 +33,7 @@ LABELS = {
     "lightgbm": "LightGBM",
     "hybrid": "LightGBM + anomaly score",
     "leaky_lightgbm": "LightGBM WITH post-transaction columns (leakage demo, not allowed)",
+    "no_sender_balance": "LightGBM WITHOUT sender-balance features (robustness check)",
 }
 
 
@@ -86,12 +87,19 @@ def run(sample: bool = False, quick: bool = False) -> dict:
     leaky, _ = fit_early_stopping(lgbm["params"], XL["train"], y["train"], XL["valid"], y["valid"],
                                   seed, tuning["max_estimators"], tuning["patience"])
 
+    # 6. Robustness check: same settings, no feature that reveals the sender's balance
+    ablation_cols = [c for c in features if c not in set(mcfg["ablation_drop"])]
+    XA = {s: to_matrix(frames[s], ablation_cols) for s in frames}
+    ablation, _ = fit_early_stopping(lgbm["params"], XA["train"], y["train"], XA["valid"], y["valid"],
+                                     seed, tuning["max_estimators"], tuning["patience"])
+
     for s in eval_splits:
+        scores[s]["no_sender_balance"] = ablation.predict_proba(XA[s])[:, 1]
         scores[s]["lightgbm"] = lgbm["model"].predict_proba(X[s])[:, 1]
         scores[s]["hybrid"] = hybrid["model"].predict_proba(Xh[s])[:, 1]
         scores[s]["leaky_lightgbm"] = leaky.predict_proba(XL[s])[:, 1]
 
-    # 6. Results, champion chosen on the validation days
+    # 7. Results, champion chosen on the validation days
     rows = []
     for s in eval_splits:
         for name, score in scores[s].items():
@@ -115,7 +123,7 @@ def run(sample: bool = False, quick: bool = False) -> dict:
     importance.to_csv(reports / "feature_importance.csv", index=False)
     pd.DataFrame(lgbm["trials"] + [{**t, "model": "hybrid"} for t in hybrid["trials"]]).to_csv(
         reports / "tuning_trials.csv", index=False)
-    _plot_budget_curve(curve, curve_ceiling, budget, reports / "budget_curve.png")
+    _plot_budget_curve(curve, curve_ceiling, budget, reports / "budget_curve.png", champion)
 
     bundle = {"features": features, "champion": champion, "anomaly": iso,
               "lightgbm": lgbm["model"], "hybrid": hybrid["model"],
@@ -130,6 +138,7 @@ def run(sample: bool = False, quick: bool = False) -> dict:
         "comparison": comparison.to_dict("records"),
         "top_features": importance.head(10).to_dict("records"),
         "leaky_top_features": leaky_importance.head(5).to_dict("records"),
+        "no_sender_balance_top_features": feature_importance(ablation, ablation_cols).head(5).to_dict("records"),
         "params": bundle["params"], "n_trees": bundle["n_trees"],
     }
     (reports / "stage2_summary.json").write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
@@ -138,33 +147,62 @@ def run(sample: bool = False, quick: bool = False) -> dict:
     return summary
 
 
-def _plot_budget_curve(curve: pd.DataFrame, ceiling: pd.DataFrame, budget: int, path) -> None:
+def _plot_budget_curve(curve: pd.DataFrame, ceiling: pd.DataFrame, budget: int, path,
+                       champion: str = "lightgbm") -> None:
+    """Fraud caught vs daily reviews. Models that sit on top of the champion (the
+    hybrid and the leakage demo) are left out and named in the footnote."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import matplotlib.ticker
 
-    fig, ax = plt.subplots(figsize=(8, 6))
-    styles = {"rules": ("#8a8f98", "--"), "isolation_forest": ("#c9a93a", "-"), "lightgbm": ("#1a7f5a", "-"),
-              "hybrid": ("#2f6db5", "-"), "leaky_lightgbm": ("#b23a3a", ":")}
-    for name, part in curve.groupby("model"):
-        color, ls = styles.get(name, ("black", "-"))
-        ax.plot(part["daily_budget"], 100 * part["recall"], ls, color=color, marker="o", ms=4,
-                label=LABELS.get(name, name))
-    ax.plot(ceiling["daily_budget"], 100 * ceiling["ceiling_recall"], color="black", lw=1, alpha=0.4,
-            label="Best possible (a perfect model)")
+    shown = {"rules": ("Rules", "#8a8f98", "--"),
+             "isolation_forest": ("Isolation Forest (no labels)", "#c9a93a", "-"),
+             "no_sender_balance": ("LightGBM without sender balance", "#7a4fb5", "-"),
+             champion: (f"{'LightGBM' if champion == 'lightgbm' else LABELS.get(champion, champion)} (champion)",
+                        "#1a7f5a", "-")}
+    fig, ax = plt.subplots(figsize=(9, 5.5))
+    ax.plot(ceiling["daily_budget"], 100 * ceiling["ceiling_recall"], ":", color="black", lw=1.4,
+            zorder=5)
+    last = ceiling.sort_values("daily_budget").iloc[-1]
+    ends = [(100 * last["ceiling_recall"], "Best possible", "black")]
+    for name, (label, color, ls) in shown.items():
+        part = curve[curve["model"] == name].sort_values("daily_budget")
+        if part.empty:
+            continue
+        ax.plot(part["daily_budget"], 100 * part["recall"], ls, color=color, marker="o", ms=4, lw=2)
+        ends.append((100 * part["recall"].iloc[-1], label, color))
+    # One label when the champion ends on the ceiling (a perfect model at that budget)
+    ceiling_end = ends[0]
+    champ_end = next((e for e in ends if e[1] == shown[champion][0]), None)
+    if champ_end and abs(champ_end[0] - ceiling_end[0]) < 0.5:
+        ends.remove(ceiling_end)
+        ends[ends.index(champ_end)] = (champ_end[0], champ_end[1] + " = best possible", champ_end[2])
+    # Label each line at its right end, nudged apart so labels never overlap
+    x_end = curve["daily_budget"].max()
+    previous = None
+    for y, label, color in sorted(ends):
+        y_text = y if previous is None else max(y, previous + 6)
+        previous = y_text
+        ax.annotate(label, xy=(x_end, y), xytext=(x_end * 1.12, y_text), textcoords="data",
+                    va="center", fontsize=9, color=color, annotation_clip=False)
     ax.axvline(budget, color="#555", lw=0.8, alpha=0.5)
+    ax.text(budget, 2, f" {budget} a day", fontsize=8, color="#555")
     ax.set_xscale("log")
-    ax.set_xticks(curve["daily_budget"].unique())
-    ax.set_xticklabels([str(k) for k in curve["daily_budget"].unique()])
+    ticks = sorted(curve["daily_budget"].unique())
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([str(k) for k in ticks])
     ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
     ax.set_xlabel("Alerts reviewed per day")
     ax.set_ylabel("Fraud caught (%)")
-    ax.set_title("Fraud caught vs daily review capacity (test days 16-17)")
-    ax.set_ylim(0, 100)
-    ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=2, frameon=False)
+    ax.set_title("Fraud caught vs daily review capacity (test days 16-17)", loc="left")
+    ax.set_ylim(0, 105)
     ax.grid(alpha=0.25)
-    fig.tight_layout()
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    fig.text(0.01, 0.01, "The hybrid model and the leakage demo give the same curve as the champion and are not drawn.",
+             fontsize=8, color="#555")
+    fig.tight_layout(rect=(0, 0.03, 0.74, 1))
     fig.savefig(path, dpi=150)
     plt.close(fig)
 
@@ -192,11 +230,26 @@ def _print_summary(comparison, champion, ci, ceiling, budget, importance, leaky_
     print(leaky_importance.head(5)[["feature", "share"]].to_string(index=False))
 
 
+def replot(sample: bool = False) -> None:
+    """Redraw budget_curve.png from the saved CSV, without retraining."""
+    cfg = load_config()
+    reports = project_path(cfg["reports_dir"]) / f"models{'_sample' if sample else ''}"
+    curve = pd.read_csv(reports / "budget_curve.csv")
+    champion = json.loads((reports / "stage2_summary.json").read_text(encoding="utf-8"))["champion"]
+    ceiling = curve[["daily_budget", "ceiling_recall"]].drop_duplicates()
+    _plot_budget_curve(curve, ceiling, cfg["alerting"]["daily_alert_budget"], reports / "budget_curve.png", champion)
+    print(f"Redrew {reports / 'budget_curve.png'}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Stage 2: train and compare models")
     parser.add_argument("--sample", action="store_true", help="synthetic sample (run src.pipeline --sample first)")
     parser.add_argument("--quick", action="store_true", help="small search on the real data")
+    parser.add_argument("--replot", action="store_true", help="only redraw the chart from saved results")
     args = parser.parse_args()
+    if args.replot:
+        replot(sample=args.sample)
+        return
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
     run(sample=args.sample, quick=args.quick)
 
