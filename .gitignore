@@ -37,3 +37,7 @@ __pycache__/
 .ipynb_checkpoints/
 Thumbs.db
 .DS_Store
+
+# Dashboard dataset (re-created by src.export_bi)
+bi_export/
+bi_export_sample/

@@ -44,6 +44,7 @@ jobs:
         run: |
           python -m src.build_serving --sample
           python -m src.monitor --sample
+          python -m src.export_bi --sample
 
       - name: Call the API without Docker (checks the code path)
         run: |
